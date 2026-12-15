@@ -1,6 +1,6 @@
 [project]
 name = "job-offer-tracker"
-version = "0.1.0"
+version = "0.2.0"
 description = "Score job offers against your skills with an LLM."
 requires-python = ">=3.10"
 dependencies = [
@@ -11,6 +11,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+agent = ["mcp>=1.0"]
 
 [project.scripts]
 job-tracker = "tracker.main:main"

@@ -1,28 +1,41 @@
 # AI Job Offer Tracker
 
-An AI automation in Python that reads job offers, extracts structured data with a large language model (LLM), scores each offer against your skills, and saves the results to a CSV, best matches first.
+An AI automation in Python that finds job offers, extracts structured data with a large language model (LLM), scores each offer against your skills, and saves the results to a CSV, best matches first.
 
-Built with security in mind: API keys never live in the code, and job offers are treated as **untrusted data**, so instructions hidden inside an offer (prompt injection) are not followed.
+It works in two ways:
+
+- **Version 1, automation:** reads job offers from a CSV file.
+- **Version 2, agent:** an AI agent searches for offers itself through an MCP server (Model Context Protocol), using only read-only tools.
+
+Built with security in mind: API keys never live in the code, every external text is treated as **untrusted data**, and the agent follows the **principle of least privilege**.
 
 ## How it works
 
 ```
-offers.csv ──► 1. Read ──► 2. Extract (LLM + pydantic) ──► 3. Score ──► 4. Save ──► results.csv
+ Version 1                      Version 2
+ offers.csv                     Agent (LLM) ──► MCP server: search_jobs, get_job_details
+     │                                │
+     └──────────────┬─────────────────┘
+                    ▼
+         Extract (LLM + pydantic) ──► Score ──► results.csv
 ```
 
 | Step | File | What it does |
 | --- | --- | --- |
-| 1. Read | `src/tracker/io.py` | Reads one offer per row from a CSV and your skills from a text file |
-| 2. Extract | `src/tracker/extract.py` | Sends each offer to the LLM and gets back JSON: title, company, location, salary, remote, skills. `pydantic` validates every field |
-| 3. Score | `src/tracker/score.py` | Compares the offer's skills with yours and gives a score from 0 to 100 |
-| 4. Save | `src/tracker/io.py` | Writes the results to `output/results.csv`, best matches first |
+| Get offers | `src/tracker/io.py` or `src/tracker/agent.py` | Reads a CSV, or lets the agent search through an MCP server |
+| Extract | `src/tracker/extract.py` | The LLM returns JSON: title, company, location, salary, remote, skills. `pydantic` validates every field |
+| Score | `src/tracker/score.py` | Compares the offer's skills with yours and gives a score from 0 to 100 |
+| Save | `src/tracker/io.py` | Writes `output/results.csv`, best matches first |
 
 ## Security choices
 
-- **No secrets in the code.** The API key is read from a `.env` file, which is listed in `.gitignore`. `.env.example` shows the format without a real key.
-- **Prompt injection.** Each offer is sent inside `<job_offer>` delimiters, and the system prompt tells the model to treat it as data only. The example data includes an offer with a hidden "ignore all previous instructions" line to test this.
-- **Validated output.** The LLM's answer must match a fixed schema (`pydantic`); anything else is rejected instead of being saved.
-- **Minimal logging.** Logs show only the job title and score, never the full offer text.
+- **No secrets in the code.** Keys live in a `.env` file listed in `.gitignore`; `.env.example` shows the format.
+- **Private preferences.** Your search preferences (roles, minimum salary) live in `data/preferences.md`, which is also in `.gitignore`. Only the empty template `data/preferences.example.md` is public.
+- **Least privilege.** The MCP server also offers tools that act on your account, such as sending messages. The agent only sees `search_jobs` and `get_job_details`, and any other tool call is blocked in code, even if the LLM asks for it.
+- **Prompt injection.** Job offers and tool results are treated as data: offers are sent inside `<job_offer>` delimiters and the prompts tell the model never to follow instructions inside them. The example data includes an offer with a hidden "ignore all previous instructions" line to test this.
+- **Validated output.** The LLM's answer must match a fixed schema (`pydantic`); anything else is rejected.
+- **Supply chain.** The MCP server version is pinned in `.env` instead of using `@latest`, so unreviewed code is never installed automatically.
+- **Low volume and minimal logging.** The agent collects at most 10 offers by default, and logs show only job titles and scores.
 
 ## Quick start
 
@@ -32,24 +45,36 @@ cd job-offer-tracker
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-
 cp .env.example .env               # then put your OpenAI API key in .env
-job-tracker                         # uses data/offers_example.csv and data/my_skills.txt
 ```
 
-Use your own files:
+**Version 1, from a CSV:**
 
 ```bash
-job-tracker --offers data/my_offers.csv --skills data/my_skills.txt --output output/results.csv
+job-tracker --offers data/offers_example.csv
 ```
+
+**Version 2, with the agent:**
+
+```bash
+pip install -e ".[agent]"
+cp data/preferences.example.md data/preferences.md   # then fill in your preferences
+job-tracker --source linkedin --goal "AI and data jobs in Dubai" --max-offers 10
+```
+
+Version 2 uses the open-source [LinkedIn MCP server](https://github.com/stickerdaniel/linkedin-mcp-server), which needs [`uv`](https://docs.astral.sh/uv/) and a one-time LinkedIn login.
+
+> **Warning.** That server is not an official LinkedIn API: it controls a browser signed in to your account. LinkedIn's User Agreement prohibits automated access, and accounts can be restricted. Use it at your own risk, keep the volume low, and prefer Version 1 or another data source you are allowed to automate.
 
 ## Tests
 
-The tests run offline: a fake LLM client replaces the real API, so no key or internet is needed.
+All tests run offline: a fake LLM and a fake MCP server replace the real ones, so no key, account or internet is needed.
 
 ```bash
 pytest
 ```
+
+They check, among other things, that write tools are never offered to the agent and are blocked if requested.
 
 ## Roadmap
 

@@ -23,6 +23,14 @@ def read_skills(path: Path) -> list[str]:
     return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
 
 
+def read_preferences(path: Path) -> str | None:
+    """Read the personal search preferences file, if it exists."""
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8").strip()
+    return text or None
+
+
 def save_results(rows: list[tuple[JobOffer, MatchResult]], path: Path) -> None:
     """Write the results to a CSV, best matches first."""
     path.parent.mkdir(parents=True, exist_ok=True)

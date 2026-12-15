@@ -1,4 +1,4 @@
-"""Run the whole pipeline: read -> extract -> score -> save."""
+"""Run the whole pipeline: get offers -> extract -> score -> save."""
 
 import argparse
 import logging
@@ -7,16 +7,16 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .extract import extract_offer
-from .io import read_offers, read_skills, save_results
+from .io import read_offers, read_preferences, read_skills, save_results
 from .score import score_offer
 
 log = logging.getLogger("tracker")
 
 
-def run(offers_path: Path, skills_path: Path, output_path: Path, client=None) -> int:
-    offers = read_offers(offers_path)
+def process(offers: list[str], skills_path: Path, output_path: Path, client=None) -> int:
+    """Extract, score and save a list of raw job offer texts."""
     skills = read_skills(skills_path)
-    log.info("Read %d offers and %d skills", len(offers), len(skills))
+    log.info("Processing %d offers against %d skills", len(offers), len(skills))
 
     results = []
     for i, text in enumerate(offers, start=1):
@@ -35,17 +35,39 @@ def run(offers_path: Path, skills_path: Path, output_path: Path, client=None) ->
     return len(results)
 
 
+def run(offers_path: Path, skills_path: Path, output_path: Path, client=None) -> int:
+    """Version 1: read offers from a CSV file."""
+    return process(read_offers(offers_path), skills_path, output_path, client=client)
+
+
 def main() -> None:
-    load_dotenv()  # loads OPENAI_API_KEY from .env (never commit that file)
+    load_dotenv()  # loads the API key from .env (never commit that file)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     parser = argparse.ArgumentParser(description="Score job offers against your skills with an LLM.")
+    parser.add_argument("--source", choices=["csv", "linkedin"], default="csv",
+                        help="csv: read a file. linkedin: let the agent search through the LinkedIn MCP server.")
     parser.add_argument("--offers", type=Path, default=Path("data/offers_example.csv"))
+    parser.add_argument("--goal", default="AI and data jobs in Dubai",
+                        help="What the agent should search for (linkedin source only).")
+    parser.add_argument("--max-offers", type=int, default=10,
+                        help="Keep this low: LinkedIn may restrict accounts that automate heavily.")
+    parser.add_argument("--preferences", type=Path, default=Path("data/preferences.md"),
+                        help="Your private search preferences (not committed). See data/preferences.example.md.")
     parser.add_argument("--skills", type=Path, default=Path("data/my_skills.txt"))
     parser.add_argument("--output", type=Path, default=Path("output/results.csv"))
     args = parser.parse_args()
 
-    run(args.offers, args.skills, args.output)
+    if args.source == "linkedin":
+        from .agent import collect_offers
+
+        preferences = read_preferences(args.preferences)
+        if preferences is None:
+            log.info("No preferences file at %s; using only --goal", args.preferences)
+        offers = collect_offers(args.goal, max_offers=args.max_offers, preferences=preferences)
+    else:
+        offers = read_offers(args.offers)
+    process(offers, args.skills, args.output)
 
 
 if __name__ == "__main__":

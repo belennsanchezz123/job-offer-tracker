@@ -14,3 +14,7 @@ __pycache__/
 venv/
 *.egg-info/
 .pytest_cache/
+
+# Personal search preferences (salary, priorities): keep private.
+# Only the template preferences.example.md is committed.
+data/preferences.md
