@@ -1,0 +1,16 @@
+# One skill per line. Edit this list with your own skills.
+Python
+SQL
+Machine Learning
+NLP
+LLMs
+Embeddings
+Clustering
+Power BI
+Tableau
+Azure
+Phishing analysis
+ISO 27001
+Data privacy
+Statistics
+scikit-learn
