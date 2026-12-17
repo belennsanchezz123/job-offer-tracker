@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tracker.agent import run_agent, to_openai_tools
+from tracker.agent import allowed_tools, run_agent
+from tracker.llm import OpenAIProvider
 
 
 def tool(name):
@@ -51,15 +52,15 @@ class FakeLLM:
 
 
 def test_only_read_tools_are_offered():
-    tools = to_openai_tools(asyncio.run(FakeSession().list_tools()).tools)
-    assert {t["function"]["name"] for t in tools} == {"search_jobs", "get_job_details"}
+    tools = allowed_tools(asyncio.run(FakeSession().list_tools()).tools)
+    assert {t["name"] for t in tools} == {"search_jobs", "get_job_details"}
 
 
 def test_agent_collects_offers():
     llm = FakeLLM([[call(1, "search_jobs", {"keywords": "AI", "location": "Dubai"})],
                    [call(2, "get_job_details", {"job_id": "1"})]])
     session = FakeSession()
-    offers = asyncio.run(run_agent(session, llm, "AI jobs in Dubai", "test-model"))
+    offers = asyncio.run(run_agent(session, OpenAIProvider(client=llm), "AI jobs in Dubai"))
     assert offers == ["AI Specialist in Dubai. Skills: Python, NLP."]
     assert "send_message" not in llm.seen_tools
 
@@ -68,13 +69,13 @@ def test_write_tools_are_blocked_even_if_requested():
     llm = FakeLLM([[call(1, "send_message", {"text": "hi"})],
                    [call(2, "get_job_details", {"job_id": "1"})]])
     session = FakeSession()
-    asyncio.run(run_agent(session, llm, "AI jobs", "test-model"))
+    asyncio.run(run_agent(session, OpenAIProvider(client=llm), "AI jobs"))
     assert "send_message" not in session.called
 
 
 def test_offer_limit_is_respected():
     script = [[call(i, "get_job_details", {"job_id": str(i)})] for i in range(10)]
-    offers = asyncio.run(run_agent(FakeSession(), FakeLLM(script), "AI jobs", "m", max_offers=3))
+    offers = asyncio.run(run_agent(FakeSession(), OpenAIProvider(client=FakeLLM(script)), "AI jobs", max_offers=3))
     assert len(offers) == 3
 
 
@@ -84,7 +85,7 @@ def test_server_without_details_tool_fails_clearly():
             return SimpleNamespace(tools=[tool("search_jobs")])
 
     with pytest.raises(RuntimeError):
-        asyncio.run(run_agent(NoDetails(), FakeLLM([]), "AI jobs", "m"))
+        asyncio.run(run_agent(NoDetails(), OpenAIProvider(client=FakeLLM([])), "AI jobs"))
 
 
 def test_preferences_reach_the_agent():
@@ -97,7 +98,7 @@ def test_preferences_reach_the_agent():
         return original(**kwargs)
 
     llm.chat.completions.create = spy
-    asyncio.run(run_agent(FakeSession(), llm, "AI jobs", "m", preferences="Roles: Fraud Data Scientist"))
+    asyncio.run(run_agent(FakeSession(), OpenAIProvider(client=llm), "AI jobs", preferences="Roles: Fraud Data Scientist"))
     assert "Fraud Data Scientist" in seen["messages"][1]["content"]
 
 

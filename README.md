@@ -26,6 +26,7 @@ Built with security in mind: API keys never live in the code, every external tex
 | Extract | `src/tracker/extract.py` | The LLM returns JSON: title, company, location, salary, remote, skills. `pydantic` validates every field |
 | Score | `src/tracker/score.py` | Compares the offer's skills with yours and gives a score from 0 to 100 |
 | Save | `src/tracker/io.py` | Writes `output/results.csv`, best matches first |
+| LLM provider | `src/tracker/llm.py` | One small interface for OpenAI and Anthropic (Claude). The rest of the code never calls a provider directly |
 
 ## Security choices
 
@@ -45,7 +46,15 @@ cd job-offer-tracker
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-cp .env.example .env               # then put your OpenAI API key in .env
+cp .env.example .env               # then choose the provider and put its API key in .env
+```
+
+**Choose the LLM provider** in `.env`. Only the key of the provider you use is needed:
+
+```bash
+LLM_PROVIDER=openai       # default model: gpt-4o-mini
+LLM_PROVIDER=anthropic    # default model: claude-haiku-5-5
+LLM_MODEL=                # optional, to use another model of that provider
 ```
 
 **Version 1, from a CSV:**
