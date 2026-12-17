@@ -1,7 +1,7 @@
 """Step 3: score how well an offer fits your skills.
 
 This is a simple baseline that compares skills by name.
-EXERCISE 1 (see EXERCISES.md): add an LLM-based score that also explains why.
+score_llm.py adds an LLM score that also uses your preferences and explains why.
 """
 
 from .models import JobOffer, MatchResult

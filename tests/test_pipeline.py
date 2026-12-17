@@ -65,8 +65,9 @@ def test_offer_without_skills_scores_zero():
 
 def test_full_pipeline_writes_csv(tmp_path):
     output = tmp_path / "results.csv"
-    count = run(DATA / "offers_example.csv", DATA / "my_skills.txt", output, llm=OpenAIProvider(client=FakeClient(OFFER)))
-    assert count == 4
+    count = run(DATA / "offers_example.csv", DATA / "my_skills.txt", output,
+                llm=OpenAIProvider(client=FakeClient(OFFER)), scoring="skills")
+    assert len(count) == 4
     with output.open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert rows[0]["title"] == "AI Specialist"

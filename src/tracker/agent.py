@@ -18,6 +18,13 @@ ALLOWED_TOOLS = {"search_jobs", "get_job_details"}
 
 # The tool whose output we keep as a job offer.
 DETAILS_TOOL = "get_job_details"
+SEARCH_TOOL = "search_jobs"
+JOB_ID_ARG = "job_id"  # name of the job id argument in the LinkedIn MCP server
+
+# Keep LinkedIn traffic low: few searches, one page each, recent offers only.
+MAX_SEARCHES = 4
+SEARCH_LIMITS = {"max_pages": 1}           # always forced
+SEARCH_DEFAULTS = {"date_posted": "past_week"}  # used if the LLM does not choose
 
 AGENT_PROMPT = """You are a job-search assistant. Use the tools to find job offers
 that match the user's goal and preferences, then call get_job_details for the
@@ -61,24 +68,31 @@ def result_text(result) -> str:
 
 async def run_agent(session, llm, goal: str,
                     max_steps: int = 8, max_offers: int = 10,
-                    preferences: str | None = None) -> list[str]:
+                    preferences: str | None = None,
+                    max_searches: int = MAX_SEARCHES,
+                    seen_ids: set[str] | None = None) -> list[str]:
     """Let the LLM call allowed MCP tools until it has collected job offers.
 
     `session` is an MCP ClientSession (or a fake one in tests).
     `llm` is a provider from tracker.llm (OpenAI or Anthropic).
+    `seen_ids` are LinkedIn job ids from earlier runs: they are never opened
+    again. The ids of the offers opened now are added to this set.
     Returns the raw text of each job offer found.
     """
+    seen_ids = seen_ids if seen_ids is not None else set()
     listed = await session.list_tools()
     tools = allowed_tools(listed.tools)
     if not any(t["name"] == DETAILS_TOOL for t in tools):
         raise RuntimeError(f"The MCP server has no '{DETAILS_TOOL}' tool.")
 
-    request = f"Goal: {goal}. Collect up to {max_offers} offers."
+    request = (f"Goal: {goal}. Collect up to {max_offers} offers. "
+               f"You can run at most {max_searches} searches, so choose them well.")
     if preferences:
         # The preferences file is written by the user, so it is part of the request.
         request += f"\n\nMy search preferences:\n<preferences>\n{preferences}\n</preferences>"
     chat = llm.start_chat(AGENT_PROMPT, request)
     offers: list[str] = []
+    searches = 0
 
     for step in range(1, max_steps + 1):
         calls = chat.step(tools)
@@ -92,23 +106,44 @@ async def run_agent(session, llm, goal: str,
                 log.warning("Blocked tool call: %s", call.name)
                 results[call.id] = f"Error: tool '{call.name}' is not allowed."
                 continue
+
+            args = dict(call.args)
+            if call.name == SEARCH_TOOL:
+                if searches >= max_searches:
+                    log.info("Step %d: search limit reached; search skipped", step)
+                    results[call.id] = ("Error: search limit reached. Open the best results "
+                                        "you already have, or stop.")
+                    continue
+                searches += 1
+                args = {**SEARCH_DEFAULTS, **args, **SEARCH_LIMITS}
+
+            job_id = str(args.get(JOB_ID_ARG, "")) if call.name == DETAILS_TOOL else ""
+            if job_id and job_id in seen_ids:
+                log.info("Step %d: job %s already seen; not opened", step, job_id)
+                results[call.id] = "Already seen in an earlier run. Choose another job."
+                continue
+
             log.info("Step %d: %s", step, call.name)
-            result = await session.call_tool(call.name, arguments=call.args)
+            result = await session.call_tool(call.name, arguments=args)
             output = result_text(result)
             is_error = field(result, "is_error", "isError", default=False)
             if call.name == DETAILS_TOOL and output and not is_error:
                 offers.append(output)
+                if job_id:
+                    seen_ids.add(job_id)
             results[call.id] = output
         chat.add_results(results)
 
         if len(offers) >= max_offers:
             break
 
+    log.info("Agent finished: %d searches, %d offers opened", searches, len(offers))
     return offers[:max_offers]
 
 
 def collect_offers(goal: str, max_offers: int = 10, llm=None,
-                   preferences: str | None = None) -> list[str]:
+                   preferences: str | None = None,
+                   seen_ids: set[str] | None = None) -> list[str]:
     """Start the MCP server, run the agent and return the offers it found."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -126,7 +161,7 @@ def collect_offers(goal: str, max_offers: int = 10, llm=None,
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                return await run_agent(session, llm, goal,
-                                       max_offers=max_offers, preferences=preferences)
+                return await run_agent(session, llm, goal, max_offers=max_offers,
+                                       preferences=preferences, seen_ids=seen_ids)
 
     return asyncio.run(_main())

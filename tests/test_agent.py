@@ -107,3 +107,36 @@ def test_personal_preferences_are_never_committed():
 
     gitignore = (Path(__file__).parent.parent / ".gitignore").read_text()
     assert "data/preferences.md" in gitignore
+
+
+class RecordingSession(FakeSession):
+    """Also records the arguments sent to each tool."""
+
+    def __init__(self):
+        super().__init__()
+        self.args = []
+
+    async def call_tool(self, name, arguments):
+        self.args.append((name, arguments))
+        return await super().call_tool(name, arguments)
+
+
+def test_searches_are_capped_and_use_one_page():
+    llm = FakeLLM([[call(i, "search_jobs", {"keywords": f"k{i}", "max_pages": 5}) for i in range(10)]])
+    session = RecordingSession()
+    asyncio.run(run_agent(session, OpenAIProvider(client=llm), "AI jobs", max_searches=4))
+    searches = [a for n, a in session.args if n == "search_jobs"]
+    assert len(searches) == 4  # the other 6 were blocked in code
+    assert all(a["max_pages"] == 1 for a in searches)  # the LLM cannot raise it
+    assert all(a["date_posted"] == "past_week" for a in searches)
+
+
+def test_seen_job_ids_are_not_opened_again():
+    llm = FakeLLM([[call(1, "get_job_details", {"job_id": "111"}),
+                    call(2, "get_job_details", {"job_id": "222"})]])
+    session = RecordingSession()
+    seen = {"111"}
+    offers = asyncio.run(run_agent(session, OpenAIProvider(client=llm), "AI jobs", seen_ids=seen))
+    opened = [a["job_id"] for n, a in session.args if n == "get_job_details"]
+    assert opened == ["222"] and len(offers) == 1
+    assert seen == {"111", "222"}  # the new id is remembered for the next run

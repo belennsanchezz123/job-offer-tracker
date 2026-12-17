@@ -12,6 +12,7 @@ class JobOffer(BaseModel):
     salary: str | None = Field(default=None, description="Salary as written in the offer, if any")
     remote: bool = Field(default=False, description="True if the offer allows remote work")
     skills: list[str] = Field(default_factory=list, description="Skills or tools the offer asks for")
+    url: str | None = Field(default=None, description="Link to the job posting, if the text has one")
 
 
 class MatchResult(BaseModel):
